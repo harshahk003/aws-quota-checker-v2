@@ -7,6 +7,8 @@ quota_accounts.csv
 
 # Output files
 quota_results_*.csv
+lambda_quota_results.csv
+lambda_results_*.csv
 
 # Logs
 logs/
@@ -28,6 +30,11 @@ ENV/
 .vscode/
 .idea/
 *.swp
+
+# Lambda deployment files
+lambda-package/
+lambda-deployment.zip
+response.json
 *.swo
 
 # OS files

@@ -8,6 +8,9 @@ import boto3
 import csv
 import os
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+import time
 
 
 def load_env():
@@ -84,16 +87,12 @@ def get_quota_value(session, quota_code):
 
 
 def process_account(session, account_id, role_name, quota_code):
-    """Process single account - fast version"""
-    print(f"Processing: {account_id}...")
-    
+    """Process single account - thread-safe version"""
     try:
         target_session = assume_role(session, account_id, role_name)
         value = get_quota_value(target_session, quota_code)
-        print(f"  Result: {value}")
         return {'account_id': account_id, 'value': value}
     except Exception as e:
-        print(f"  Error: {str(e)[:50]}...")
         return {'account_id': account_id, 'value': 'ERROR'}
 
 
@@ -113,9 +112,9 @@ def save_to_csv(results, quota_code):
 
 
 def main():
-    """Main function - optimized"""
-    print("🔍 Fast AWS Quota Checker (L-1216C47A)")
-    print("=" * 40)
+    """Main function - optimized with parallel processing"""
+    print("� Fast AWS Quota Checker (L-1216C47A) - Parallel Processing")
+    print("=" * 60)
     
     quota_code = "L-1216C47A"
     
@@ -132,21 +131,68 @@ def main():
     
     role_name = env_vars.get('CROSS_ACCOUNT_ROLE', 'nl-admin-dont-del')
     
-    print(f"Processing {len(accounts)} accounts...")
+    print(f"📊 Processing {len(accounts)} accounts in parallel...")
+    print(f"🔧 Using quota code: {quota_code}")
+    print(f"🎯 Target role: {role_name}")
+    print("-" * 60)
     
-    # Process accounts
+    # Start timing
+    start_time = time.time()
+    
+    # Process accounts in parallel
     results = []
-    for account_id in accounts:
-        result = process_account(session, account_id, role_name, quota_code)
-        results.append(result)
+    completed_count = 0
+    
+    # Use ThreadPoolExecutor for parallel processing
+    max_workers = min(10, len(accounts))  # Limit to 10 concurrent threads
+    print(f"🚀 Starting parallel processing with {max_workers} workers...")
+    
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # Submit all tasks
+        future_to_account = {
+            executor.submit(process_account, session, account_id, role_name, quota_code): account_id 
+            for account_id in accounts
+        }
+        
+        # Process completed tasks as they finish
+        for future in as_completed(future_to_account):
+            account_id = future_to_account[future]
+            completed_count += 1
+            
+            try:
+                result = future.result()
+                results.append(result)
+                print(f"✅ [{completed_count}/{len(accounts)}] {account_id}: {result['value']}")
+            except Exception as exc:
+                error_result = {'account_id': account_id, 'value': 'ERROR'}
+                results.append(error_result)
+                print(f"❌ [{completed_count}/{len(accounts)}] {account_id}: ERROR - {str(exc)[:50]}...")
     
     # Save results
+    end_time = time.time()
+    processing_time = end_time - start_time
+    
+    print("-" * 60)
     csv_filename = save_to_csv(results, quota_code)
     
-    print(f"\n✅ Done! Results saved to: {csv_filename}")
-    print(f"\nResults:")
+    # Summary
+    success_count = sum(1 for r in results if r['value'] not in ['ERROR', 'NOT_FOUND'])
+    error_count = sum(1 for r in results if r['value'] == 'ERROR')
+    not_found_count = sum(1 for r in results if r['value'] == 'NOT_FOUND')
+    
+    print(f"\n🎉 Parallel processing completed in {processing_time:.2f} seconds!")
+    print(f"⚡ Average time per account: {processing_time/len(accounts):.2f} seconds")
+    print(f"📁 Results saved to: {csv_filename}")
+    print(f"\n📈 Summary:")
+    print(f"  ✅ Successful: {success_count}")
+    print(f"  ❌ Errors: {error_count}")
+    print(f"  ❓ Not Found: {not_found_count}")
+    print(f"  📊 Total: {len(results)}")
+    
+    print(f"\n📋 Detailed Results:")
     for result in results:
-        print(f"  {result['account_id']}: {result['value']}")
+        status = "✅" if result['value'] not in ['ERROR', 'NOT_FOUND'] else "❌" if result['value'] == 'ERROR' else "❓"
+        print(f"  {status} {result['account_id']}: {result['value']}")
 
 
 if __name__ == "__main__":
